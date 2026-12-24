@@ -22,29 +22,14 @@ textarea { resize: vertical; min-height: 70px; }
 .photo img { width: 100%; border-radius: 8px; display: block; }
 .photo input { margin: 8px 0 0; }
 .del { position: absolute; top: 20px; right: 20px; width: 36px; height: 36px; border: 0; border-radius: 50%; background: #dc2626; color: #fff; font-weight: bold; }
-[hidden] { display: none !important; }
-input[type=password] { width: 100%; padding: 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 1rem; margin-bottom: 4px; }
-input[readonly] { background: #f1f5f9; }
 </style>
 </head>
 <body>
-<div class="container" id="loginBox">
-  <h1>🔒 Вход</h1>
-  <form class="card" id="loginForm">
-    <label for="login">Логин:</label>
-    <input type="text" id="login" autocapitalize="none" autocomplete="username" required>
-    <label for="password">Пароль:</label>
-    <input type="password" id="password" autocomplete="current-password" required>
-    <button class="btn blue">Войти</button>
-    <div class="status" id="loginStatus"></div>
-  </form>
-</div>
-
-<div class="container" id="app" hidden>
+<div class="container">
   <h1>📸 Акт осмотра / Оценка</h1>
   <div class="card">
     <label for="inspector">ФИО специалиста:</label>
-    <input type="text" id="inspector" readonly>
+    <input type="text" id="inspector" placeholder="Иванов Иван Иванович">
     <label for="objectName">Наименование / тип объекта:</label>
     <input type="text" id="objectName" placeholder="Квартира / Земельный участок / Авто">
     <label for="objectAddress">Адрес / местоположение:</label>
@@ -64,31 +49,18 @@ input[readonly] { background: #f1f5f9; }
     <button class="btn dark" id="shareBtn">☁️ Поделиться / на Google Диск</button>
     <button class="btn gray" id="clearBtn">🗑 Новый отчет</button>
   </div>
-  <button class="btn gray" id="logoutBtn">Выйти</button>
 </div>
 
 <script>
-// ========== ПОЛЬЗОВАТЕЛИ ==========
-// Новую строку можно получить так: откройте страницу с #new в конце адреса.
-const USERS = [
-  { login: 'user1', fio: 'Тестовый Специалист Первый', hash: '7cb9004f839c0cf8a0d0e38eac751eca63d95980beca2fdd62bb9522f9592651' },
-  { login: 'user2', fio: 'Тестовый Специалист Второй', hash: '60c320fbcbd4f92d9600d10f6f3fac4441440bbeb5f7d65ed4fa8601d8cbedcf' },
-];
-
-async function sha(text) {
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
-}
 const $ = id => document.getElementById(id);
 const FIELDS = ['inspector', 'objectName', 'objectAddress', 'objectNotes'];
 let photos = [];
 
 // ---------- Черновик: чтобы данные не пропали при перезагрузке страницы ----------
 let db = null;
-let user = null;
-const openDb = () => new Promise(done => {
+const dbReady = new Promise(done => {
   try {
-    const r = indexedDB.open('otchet_' + user.login, 1);
+    const r = indexedDB.open('otchet', 1);
     r.onupgradeneeded = () => r.result.createObjectStore('photos', { keyPath: 'id' });
     r.onsuccess = () => { db = r.result; done(); };
     r.onerror = () => done();
@@ -98,52 +70,14 @@ const store = mode => db.transaction('photos', mode).objectStore('photos');
 const savePhoto = p => { if (db) store('readwrite').put(p); };
 const removePhoto = id => { if (db) store('readwrite').delete(id); };
 
-const key = f => user.login + ':' + f;
-FIELDS.slice(1).forEach(f => {
-  $(f).addEventListener('input', () => { try { localStorage.setItem(key(f), $(f).value); } catch (e) {} });
+FIELDS.forEach(f => {
+  try { $(f).value = localStorage.getItem(f) || ''; } catch (e) {}
+  $(f).addEventListener('input', () => { try { localStorage.setItem(f, $(f).value); } catch (e) {} });
 });
-
-function enter(found) {
-  user = found;
-  try { sessionStorage.setItem('user', user.login); } catch (e) {}
-  $('loginBox').hidden = true;
-  $('app').hidden = false;
-  $('inspector').value = user.fio;
-  FIELDS.slice(1).forEach(f => { try { $(f).value = localStorage.getItem(key(f)) || ''; } catch (e) {} });
-  openDb().then(() => {
-    if (!db) return;
-    store('readonly').getAll().onsuccess = e => { photos = e.target.result.concat(photos); render(); };
-  });
-}
-
-$('loginForm').onsubmit = async e => {
-  e.preventDefault();
-  const login = $('login').value.trim().toLowerCase();
-  if (!window.crypto || !crypto.subtle) { $('loginStatus').textContent = 'Откройте страницу по адресу https://'; return; }
-  const hash = await sha(login + ':' + $('password').value);
-  const found = USERS.find(u => u.login === login && u.hash === hash);
-  if (found) { $('password').value = ''; enter(found); }
-  else $('loginStatus').textContent = '❌ Неверный логин или пароль';
-};
-
-$('logoutBtn').onclick = () => {
-  try { sessionStorage.removeItem('user'); } catch (e) {}
-  location.reload();
-};
-
-try {
-  const saved = USERS.find(u => u.login === sessionStorage.getItem('user'));
-  if (saved) enter(saved);
-} catch (e) {}
-
-// Помощник администратора: адрес страницы с #new
-if (location.hash === '#new') (async () => {
-  const login = (prompt('Логин нового пользователя (латиницей)') || '').trim().toLowerCase();
-  const fio = (login && prompt('ФИО')) || '';
-  const pass = (fio && prompt('Пароль')) || '';
-  if (pass) prompt('Скопируйте строку и вставьте в список USERS:',
-    `{ login: ${JSON.stringify(login)}, fio: ${JSON.stringify(fio)}, hash: '${await sha(login + ':' + pass)}' },`);
-})();
+dbReady.then(() => {
+  if (!db) return;
+  store('readonly').getAll().onsuccess = e => { photos = e.target.result.concat(photos); render(); };
+});
 
 // ---------- Съемка ----------
 $('takePhotoBtn').onclick = () => $('cameraInput').click();
@@ -330,7 +264,7 @@ $('clearBtn').onclick = () => {
   if (!confirm('Удалить все фото и данные объекта?')) return;
   photos.forEach(p => removePhoto(p.id));
   photos = [];
-  FIELDS.slice(1).forEach(f => { $(f).value = ''; try { localStorage.removeItem(key(f)); } catch (e) {} });
+  FIELDS.slice(1).forEach(f => { $(f).value = ''; try { localStorage.removeItem(f); } catch (e) {} });
   render();
 };
 </script>
